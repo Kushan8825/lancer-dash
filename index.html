@@ -96,6 +96,8 @@
     color:var(--txt);font-size:4.5vmin;font-weight:800;letter-spacing:.25em;padding-left:.25em;box-shadow:0 0 30px var(--glow);
     animation:breathe 2.4s ease-in-out infinite}
   #goBtn:active{transform:scale(.94)}
+  #getApp{display:none;margin-top:3vh;color:var(--red);border:1px solid #3a0a10;border-radius:3vh;padding:1.2vh 3vh;
+    font-size:2vh;letter-spacing:.25em;text-decoration:none}
   @keyframes breathe{50%{opacity:.55;text-shadow:0 0 10px var(--glow)}}
   #rotate{display:none}
   @media (orientation:portrait){
@@ -192,7 +194,7 @@
   <button id="bFull">FULLSCREEN</button>
 </div>
 
-<div id="start"><h1>LANCER</h1><button id="goBtn">START</button><p>FULL SCREEN · LANDSCAPE</p></div>
+<div id="start"><h1>LANCER</h1><button id="goBtn">START</button><p>FULL SCREEN · LANDSCAPE</p><a id="getApp" href="https://github.com/Kushan8825/lancer-dash/releases/latest/download/LancerDash.apk" onclick="event.stopPropagation()">⬇ GET THE ANDROID APP</a></div>
 <div id="rotate"><b>⟲</b>ROTATE PHONE TO LANDSCAPE</div>
 
 <script>
@@ -415,7 +417,8 @@
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
 
-  const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  const inApp = navigator.userAgent.includes('LancerDashApp');
+  const installed = inApp || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
   async function goFull() {
     try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
     try { await screen.orientation.lock('landscape'); document.body.classList.add('locked'); }
@@ -450,6 +453,7 @@
   $('start').onclick = start;
   // Opened from the home-screen icon: already full screen + landscape (manifest), so skip the button.
   if (installed) setTimeout(start, 600);
+  if (!inApp && /Android/i.test(navigator.userAgent)) $('getApp').style.display = 'inline-block';
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 

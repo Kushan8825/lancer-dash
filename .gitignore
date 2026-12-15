@@ -1,0 +1,7 @@
+keys/
+*.p12
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+.DS_Store
