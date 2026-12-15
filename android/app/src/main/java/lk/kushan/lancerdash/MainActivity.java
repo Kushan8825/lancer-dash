@@ -14,12 +14,14 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.net.Uri;
 
 import androidx.webkit.WebViewAssetLoader;
 
 /** Full-screen landscape shell around the dashboard page bundled in assets/www. */
 public class MainActivity extends Activity {
-    private static final String URL = "https://appassets.androidplatform.net/assets/www/index.html";
+    private static final String ORIGIN = "https://appassets.androidplatform.net";
+    private static final String URL = ORIGIN + "/assets/www/index.html";
     private WebView web;
 
     @Override
@@ -41,6 +43,12 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setGeolocationEnabled(true);
+        // nothing on the phone's storage is reachable from the page
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setSupportMultipleWindows(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setUserAgentString(s.getUserAgentString() + " LancerDashApp");
 
         web.setWebViewClient(new WebViewClient() {
@@ -48,11 +56,19 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 return loader.shouldInterceptRequest(r.getUrl());
             }
+
+            // The app only ever shows its own bundled page: every other navigation is refused.
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                return !isOwn(r.getUrl());
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
-                cb.invoke(origin, true, false);
+                // location only for the app's own page, never for anything else
+                boolean own = origin != null && (origin.equals(ORIGIN) || origin.equals(ORIGIN + "/"));
+                cb.invoke(origin, own, false);
             }
         });
 
@@ -61,6 +77,10 @@ public class MainActivity extends Activity {
                     Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
         }
         web.loadUrl(URL);
+    }
+
+    private static boolean isOwn(Uri u) {
+        return u != null && "https".equals(u.getScheme()) && "appassets.androidplatform.net".equals(u.getHost());
     }
 
     @Override

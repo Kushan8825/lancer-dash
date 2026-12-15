@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
@@ -342,7 +344,7 @@
     return /mph/i.test(v) ? Math.round(n * 1.609) : n;
   };
   // several public servers; the one that last worked goes first
-  const OVP = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter',
+  const OVP = ['https://overpass-api.de/api/interpreter',
                'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
   async function overpass(q) {
     for (let i = 0; i < OVP.length; i++) {
@@ -364,7 +366,7 @@
     if (qPt && hav(qPt, pt) < 0.12 && now - qTime < 30000) return;   // every 120 m or 30 s
     qBusy = true; qPt = pt; qTime = now;
     try {
-      const q = `[out:json][timeout:20];way(around:30,${pt.lat.toFixed(6)},${pt.lon.toFixed(6)})[highway];out tags geom;`;
+      const q = `[out:json][timeout:20];way(around:40,${pt.lat.toFixed(4)},${pt.lon.toFixed(4)})[highway];out tags geom;`;
       const j = await overpass(q);
       let best = null, bd = 1e9;
       const roadRe = new RegExp(`^(${ROAD})$`);
