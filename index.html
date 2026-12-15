@@ -92,10 +92,14 @@
   #start h1{font-size:9vh;letter-spacing:.5em;padding-left:.5em;color:var(--red);font-weight:800;
     text-shadow:0 0 40px var(--glow);animation:breathe 2.4s ease-in-out infinite}
   #start p{margin-top:3vh;color:var(--dim);letter-spacing:.4em;font-size:2.2vh}
+  #goBtn{margin-top:5vh;width:26vmin;height:26vmin;border-radius:50%;border:3px solid var(--red);background:radial-gradient(#2a0008,#000 70%);
+    color:var(--txt);font-size:4.5vmin;font-weight:800;letter-spacing:.25em;padding-left:.25em;box-shadow:0 0 30px var(--glow);
+    animation:breathe 2.4s ease-in-out infinite}
+  #goBtn:active{transform:scale(.94)}
   @keyframes breathe{50%{opacity:.55;text-shadow:0 0 10px var(--glow)}}
   #rotate{display:none}
   @media (orientation:portrait){
-    #rotate{display:flex;position:fixed;inset:0;z-index:20;background:#000;align-items:center;justify-content:center;
+    body.started:not(.locked) #rotate{display:flex;position:fixed;inset:0;z-index:20;background:#000;align-items:center;justify-content:center;
       flex-direction:column;gap:2vh;color:var(--dim);letter-spacing:.3em;font-size:2vh;text-align:center;padding:4vw}
     #rotate b{font-size:8vw;color:var(--red)}
   }
@@ -175,7 +179,7 @@
       </div>
     </div>
     <div class="card" id="limit">
-      <div><div class="lbl">LIMIT</div><div class="lbl" style="margin-top:.8vh;letter-spacing:.15em">TAP TO CHANGE</div></div>
+      <div><div class="lbl">LIMIT</div><div class="lbl" id="limitMode" style="margin-top:.8vh;letter-spacing:.15em">AUTO</div></div>
       <div id="limitSign" class="mono off">OFF</div>
     </div>
   </section>
@@ -188,7 +192,7 @@
   <button id="bFull">FULLSCREEN</button>
 </div>
 
-<div id="start"><h1>LANCER</h1><p>TAP TO START</p></div>
+<div id="start"><h1>LANCER</h1><button id="goBtn">START</button><p>FULL SCREEN · LANDSCAPE</p></div>
 <div id="rotate"><b>⟲</b>ROTATE PHONE TO LANDSCAPE</div>
 
 <script>
@@ -222,9 +226,11 @@
   let target = 0, shown = 0, booting = false, demo = false;
   let S = {}; try { S = JSON.parse(localStorage.getItem('lancerDash') || '{}'); } catch (e) {}
   let trip = S.trip || 0, max = S.max || 0, moving = S.moving || 0;   // km, km/h, seconds
-  let limitIdx = S.limitIdx ?? 0; const LIMITS = [0, 50, 60, 70, 80, 100, 120];
+  const MODES = ['AUTO', 0, 50, 60, 70, 80, 100, 120];          // AUTO = look up from map, 0 = off
+  let limitIdx = S.limitMode ?? 0, autoLimit = null, autoEst = false;
+  const curLimit = () => MODES[limitIdx] === 'AUTO' ? (autoLimit || 0) : MODES[limitIdx];
   let last = null, lastFix = 0, wakeLock = null;
-  const save = () => { try { localStorage.setItem('lancerDash', JSON.stringify({ trip, max, moving, limitIdx })); } catch (e) {} };
+  const save = () => { try { localStorage.setItem('lancerDash', JSON.stringify({ trip, max, moving, limitMode: limitIdx })); } catch (e) {} };
 
   function draw(v) {
     const f = Math.min(v, MAX) / MAX;
@@ -258,6 +264,7 @@
       if (c.accuracy < 35 && kmh > 2) { trip += d; moving += dt; }
     }
     last = pt; lastFix = Date.now();
+    if (c.accuracy < 40) autoLookup(pt, c.heading);
     setSpeed(kmh || 0);
     if (c.heading != null && !isNaN(c.heading) && kmh > 3) setHeading(c.heading);
     const dot = $('gpsDot');
@@ -270,7 +277,7 @@
     if (kmh < 1.5) kmh = 0;                       // kill GPS jitter when parked
     target = kmh;
     if (kmh > max) max = kmh;
-    const lim = LIMITS[limitIdx], over = lim && kmh > lim + 2;
+    const lim = curLimit(), over = lim && kmh > lim + 2;
     if (over && !document.body.classList.contains('over') && navigator.vibrate) navigator.vibrate([120, 80, 120]);
     document.body.classList.toggle('over', !!over);
     stats();
@@ -311,10 +318,69 @@
 
   // ---------- limit ----------
   function showLimit() {
-    const v = LIMITS[limitIdx], s = $('limitSign');
-    s.textContent = v || 'OFF'; s.classList.toggle('off', !v);
+    const m = MODES[limitIdx], v = curLimit(), s = $('limitSign');
+    s.textContent = v || (m === 'AUTO' ? '--' : 'OFF'); s.classList.toggle('off', !v);
+    $('limitMode').textContent = m === 'AUTO' ? (autoLimit ? (autoEst ? 'AUTO · EST' : 'AUTO · MAP') : 'AUTO · NO DATA') : 'MANUAL';
   }
-  $('limit').onclick = () => { limitIdx = (limitIdx + 1) % LIMITS.length; showLimit(); setSpeed(target); save(); };
+  $('limit').onclick = () => { limitIdx = (limitIdx + 1) % MODES.length; showLimit(); setSpeed(target); save(); };
+
+  // Auto speed limit from OpenStreetMap (Overpass API). Free, no key; only the current GPS point is sent.
+  let qPt = null, qTime = 0, qBusy = false;
+  const ROAD = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
+  const segDist = (p, a, b) => {           // metres from point to segment (local flat approximation)
+    const k = 111320, kx = k * Math.cos(p.lat * Math.PI / 180);
+    const ax = (a.lon - p.lon) * kx, ay = (a.lat - p.lat) * k, bx = (b.lon - p.lon) * kx, by = (b.lat - p.lat) * k;
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+    return Math.hypot(ax + t * dx, ay + t * dy);
+  };
+  const parseMax = v => {
+    if (!v) return null;
+    const n = parseFloat(v); if (isNaN(n)) return null;
+    return /mph/i.test(v) ? Math.round(n * 1.609) : n;
+  };
+  // several public servers; the one that last worked goes first
+  const OVP = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter',
+               'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  async function overpass(q) {
+    for (let i = 0; i < OVP.length; i++) {
+      const url = OVP[i], ac = new AbortController(), to = setTimeout(() => ac.abort(), 25000);
+      try {
+        const r = await fetch(url, { method: 'POST', signal: ac.signal, body: 'data=' + encodeURIComponent(q),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+        const j = await r.json(); clearTimeout(to);
+        if (!j.elements) throw 0;
+        if (i) { OVP.splice(i, 1); OVP.unshift(url); }
+        return j;
+      } catch (e) { clearTimeout(to); }
+    }
+    throw new Error('no overpass server');
+  }
+  async function autoLookup(pt) {
+    if (MODES[limitIdx] !== 'AUTO' || qBusy || !navigator.onLine) return;
+    const now = Date.now();
+    if (qPt && hav(qPt, pt) < 0.12 && now - qTime < 30000) return;   // every 120 m or 30 s
+    qBusy = true; qPt = pt; qTime = now;
+    try {
+      const q = `[out:json][timeout:20];way(around:30,${pt.lat.toFixed(6)},${pt.lon.toFixed(6)})[highway];out tags geom;`;
+      const j = await overpass(q);
+      let best = null, bd = 1e9;
+      const roadRe = new RegExp(`^(${ROAD})$`);
+      for (const w of j.elements || []) {
+        if (!roadRe.test((w.tags || {}).highway)) continue;
+        const g = w.geometry || [];
+        for (let i = 1; i < g.length; i++) { const d = segDist(pt, g[i - 1], g[i]); if (d < bd) { bd = d; best = w; } }
+      }
+      if (best) {
+        const t = best.tags || {};
+        let v = parseMax(t.maxspeed) || parseMax(t['maxspeed:forward']) || parseMax(t['maxspeed:backward']);
+        autoEst = false;
+        if (!v && /^motorway/.test(t.highway)) { v = 100; autoEst = true; }   // expressway default when untagged
+        autoLimit = v || null;
+      } else autoLimit = null;
+    } catch (e) { /* offline or rate-limited: keep last value */ }
+    qBusy = false; showLimit(); setSpeed(target);
+  }
 
   // ---------- boot sweep ----------
   function bootSweep() {
@@ -349,9 +415,11 @@
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
 
+  const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
   async function goFull() {
-    try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
-    try { await screen.orientation.lock('landscape'); } catch (e) {}
+    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch (e) {}
+    try { await screen.orientation.lock('landscape'); document.body.classList.add('locked'); }
+    catch (e) { document.body.classList.remove('locked'); }
   }
   $('bFull').onclick = goFull;
   $('bNight').onclick = () => { document.body.classList.toggle('night'); $('bNight').classList.toggle('on'); };
@@ -361,11 +429,16 @@
   let hideT;
   document.addEventListener('pointerdown', e => {
     if (e.target.closest('#start')) return;
+    // got kicked out of full screen (back gesture etc.) -> any tap puts it back
+    if (started && !document.fullscreenElement && !installed) goFull();
     $('tools').classList.add('show'); clearTimeout(hideT);
     hideT = setTimeout(() => $('tools').classList.remove('show'), 4000);
   });
 
-  $('start').onclick = async () => {
+  let started = false;
+  function start() {
+    if (started) return; started = true;
+    document.body.classList.add('started');
     $('start').classList.add('hide');
     goFull(); keepAwake();
     if ('geolocation' in navigator) {
@@ -373,7 +446,10 @@
       navigator.geolocation.watchPosition(onFix, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
     }
     setTimeout(bootSweep, 300);
-  };
+  }
+  $('start').onclick = start;
+  // Opened from the home-screen icon: already full screen + landscape (manifest), so skip the button.
+  if (installed) setTimeout(start, 600);
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 
